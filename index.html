@@ -105,6 +105,9 @@ details.qz summary{cursor:pointer;margin-top:12px;font-size:14px;color:var(--acc
 .gb{fill:#3b3631}.gw{fill:#f4efe6}.gm{stroke:#999;stroke-width:.5;stroke-dasharray:2 2}.gl{fill:none;stroke:#a07a4c;stroke-width:1.2;vector-effect:non-scaling-stroke}
 .gd.blun{fill:#dc2626}.gd.mist{fill:#ea7a1c}.gd{cursor:pointer}
 .pbar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.pbar div{height:100%;background:var(--acc);transition:width .2s}
+.saves{list-style:none;padding:0;margin:8px 0}.saves li{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+.saves li.cur{border-color:var(--acc)}.sv-h{font-size:14px}.btn.danger{background:#dc2626;color:#fff;border-color:#dc2626}
+.tabs{overflow-x:auto;white-space:nowrap}.tabs button{flex:none}
 .muted{color:var(--mut)}.small{font-size:12px}
 </style>
 </head>
@@ -125,18 +128,19 @@ details.qz summary{cursor:pointer;margin-top:12px;font-size:14px;color:var(--acc
     <div id="coach"></div>
     <div class="legend"><span><span class="key book"></span>定跡の次の手</span><span><span class="key eng"></span>エンジン最善手</span><span><span class="key pv"></span>再生中の手</span></div>
     <div class="ctrls" style="margin-top:8px">
-      <button class="btn" id="undoBtn">↶ 待った</button><button class="btn" id="flipBtn">⇅ 反転</button><button class="btn" id="newBtn">新しい対局</button><button class="btn" id="revBtn">📝 ゲームレビュー</button>
+      <button class="btn" id="undoBtn">↶ 待った</button><button class="btn" id="flipBtn">⇅ 反転</button><button class="btn" id="newBtn">新しい対局</button><button class="btn" id="saveNewBtn">💾 保存して新規</button><button class="btn" id="revBtn">📝 ゲームレビュー</button>
       <label class="tg"><input type="checkbox" id="quiz">クイズ（定跡の手を隠す）</label>
       <label class="tg"><input type="checkbox" id="manual">相手の駒も自分で動かす</label>
       <button class="btn sm" id="aiOne" hidden>🤖 この1手をAIに指させる</button>
     </div>
   </div>
   <div class="card">
-    <div class="tabs"><button class="on" data-tab="flow">流れ（定跡）</button><button data-tab="hint">手順解説</button><button data-tab="moves">棋譜</button><button data-tab="review">レビュー</button></div>
+    <div class="tabs"><button class="on" data-tab="flow">流れ（定跡）</button><button data-tab="hint">手順解説</button><button data-tab="moves">棋譜</button><button data-tab="review">レビュー</button><button data-tab="saves">保存</button></div>
     <div class="panel" id="flow"></div>
     <div class="panel" id="hint" hidden></div>
     <div class="panel" id="moves" hidden></div>
     <div class="panel" id="review" hidden></div>
+    <div class="panel" id="saves" hidden></div>
   </div>
 </div>
 <script id="sfsrc" type="text/plain">/*!
@@ -4258,7 +4262,7 @@ function renderBest(){
       $('#seeLine').onclick=e=>{ e.preventDefault(); document.querySelector('.tabs button[data-tab=hint]').click(); }; }
   } else { o.innerHTML=''; b.textContent='💡 エンジン最善手を表示'; }
 }
-function renderAll(){ renderBoard(); renderStatus(); renderCoach(); renderBest(); renderReview(); renderFlow(); renderHint(); renderMoves(); }
+function renderAll(){ renderBoard(); renderStatus(); renderCoach(); renderBest(); renderReview(); renderFlow(); renderHint(); renderMoves(); renderSaves(); }
 
 
 // ===================== Game review =====================
@@ -4382,6 +4386,60 @@ function rowHtml(m){
 }
 function showTab(id){ document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x.dataset.tab===id)); document.querySelectorAll('.panel').forEach(p=>p.hidden=p.id!==id); }
 
+
+// ===================== Saved positions =====================
+const SAVE_KEY='chess-coach-saves-v1'; let MEM_SAVES=null;
+function loadSaves(){ try{ const t=localStorage.getItem(SAVE_KEY); return t?JSON.parse(t):[]; }catch(e){ return MEM_SAVES||[]; } }
+function storeSaves(a){ MEM_SAVES=a; try{ localStorage.setItem(SAVE_KEY,JSON.stringify(a)); return true; }catch(e){ return false; } }
+function fmtDate(t){ const d=new Date(t); const z=n=>String(n).padStart(2,'0'); return `${d.getMonth()+1}/${d.getDate()} ${z(d.getHours())}:${z(d.getMinutes())}`; }
+function saveCurrent(){
+  const h=hist(); if(!h.length){ S.msg={kind:'info',text:'まだ1手も指していないので保存するものがありません。'}; renderCoach(); return null; }
+  const op=detectOpening(); const a=loadSaves();
+  const rec={id:S.savedId||('g'+Date.now()), t:Date.now(), moves:h, mode:S.mode, practice:S.practice, opp:S.opp,
+    opening: op.best? op.best.name : '', result: game.isCheckmate()?`${game.turn()==='w'?'黒':'白'}の勝ち`: game.isDraw()?'引き分け':'対局中'};
+  const i=a.findIndex(x=>x.id===rec.id); if(i>=0) a.splice(i,1); a.unshift(rec);
+  const ok=storeSaves(a.slice(0,50)); S.savedId=rec.id; S.savedLen=h.length;
+  return {rec,ok};
+}
+function loadSaved(id){
+  const r=loadSaves().find(x=>x.id===id); if(!r) return;
+  let note='';
+  if(hist().length && S.savedLen!==hist().length){ const sv=saveCurrent(); if(sv) note='（いまの対局は自動で保存しました）'; }
+  S.mode=r.mode; S.practice=r.practice; S.opp=r.opp;
+  $('#mode').value=r.mode; $('#practice').value=r.practice; $('#opp').value=r.opp;
+  game.reset(); S.tagsByPly=[];
+  for(const san of r.moves){ const f=game.fen(); try{ game.move(san); S.tagsByPly.push(describeMove(f,san)); }catch(e){ break; } }
+  S.review=null; S.sel=null; S.legal=[]; S.hint=null; S.preview=null; S.wrong=0;
+  const op=detectOpening(); S.bookLine = op.best&&!op.deviated ? op.best.id : (r.practice!=='auto'?r.practice:null);
+  S.flipped = S.mode==='b'; S.savedId=r.id; S.savedLen=hist().length;
+  S.msg={kind:'ok',text:`📂 ${fmtDate(r.t)} に保存した局面（${r.moves.length}手）を再開しました。${note}`};
+  showTab('flow'); renderAll(); window.scrollTo({top:0,behavior:'smooth'});
+  if(!isUserTurn() && !game.isGameOver()) afterMove();
+}
+function renderSaves(){
+  const el=$('#saves'); if(!el) return; const a=loadSaves();
+  let html=`<div class="ctrls"><button class="btn pri" id="saveNew2">💾 保存して新しい対局</button><button class="btn" id="saveOnly">💾 いまの局面を保存</button></div>`;
+  if(!a.length) html+=`<p class="muted">保存した局面はまだありません。対局の途中で「保存して新しい対局」を押すと、ここに残ります。</p>`;
+  else html+=`<ol class="saves">`+a.map(r=>{ const last=r.moves.slice(-4).map((m,j)=>moveLabel(r.moves.length-Math.min(4,r.moves.length)+j,m)).join(' ');
+    const cur=r.id===S.savedId;
+    return `<li class="${cur?'cur':''}"><div class="sv-h"><b>${fmtDate(r.t)}</b>　${r.moves.length}手・${r.result}${cur?'　<span class="tag dev">表示中</span>':''}</div>
+      <div class="muted small">${r.opening||'定跡外'}｜${r.mode==='w'?'白で対局':r.mode==='b'?'黒で対局':'両方'}　…${last}</div>
+      <div class="cbtn"><button class="btn sm pri" data-load="${r.id}">▶ 再開</button><button class="btn sm" data-del="${r.id}">削除</button></div></li>`; }).join('')+`</ol>`;
+  html+=`<p class="muted small">保存はこの端末のこのブラウザ（アプリ）の中だけに残ります。最大50件。</p>`;
+  el.innerHTML=html;
+  $('#saveNew2').onclick=saveAndNew; $('#saveOnly').onclick=()=>{ const r=saveCurrent(); if(r){ S.msg={kind:'ok',text:r.ok?'💾 いまの局面を保存しました。':'⚠ この環境では保存領域が使えないため、ページを閉じると保存が消えます。'}; renderAll(); } };
+  el.querySelectorAll('[data-load]').forEach(b=>b.onclick=()=>loadSaved(b.dataset.load));
+  el.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{
+    if(b.dataset.armed){ storeSaves(loadSaves().filter(x=>x.id!==b.dataset.del)); if(S.savedId===b.dataset.del){S.savedId=null;S.savedLen=null;} renderSaves(); }
+    else { b.dataset.armed='1'; b.textContent='本当に削除？'; b.classList.add('danger'); setTimeout(()=>{ if(b.isConnected){ delete b.dataset.armed; b.textContent='削除'; b.classList.remove('danger'); } },3000); } });
+}
+function saveAndNew(){
+  const r=saveCurrent(); if(!r) return;
+  S.savedId=null; S.savedLen=null; newGame();
+  S.msg={kind:'ok',text: r.ok ? `💾 さっきの局面（${r.rec.moves.length}手）を保存しました。「保存」タブからいつでも再開できます。` : '⚠ この環境では保存領域が使えないため、ページを閉じると保存が消えます。'};
+  renderAll();
+}
+
 // ---------- Controls ----------
 function newGame(){ game.reset(); S.review=null; S.sel=null;S.legal=[];S.hint=null;S.preview=null;S.tagsByPly=[];S.bookLine=S.practice!=='auto'?S.practice:null;S.msg=null;S.wrong=0;
   S.flipped = S.mode==='b'; renderAll(); if(!isUserTurn()) afterMove(); else if(S.autoHint) runHint(); }
@@ -4400,7 +4458,8 @@ function init(){
   $('#aiOne').onclick=async()=>{ if(S.thinking||game.isGameOver()) return; S.preview=null; await aiMove(); };
   $('#revBtn').onclick=()=>{ S.preview=null; runReview(); };
   $('#bestBtn').onclick=()=>{ const H=S.hint; if(H && H.fen===game.fen() && !H.loading){ S.hint=null; renderAll(); } else if(!H||H.fen!==game.fen()) runHint(); };
-  $('#newBtn').onclick=newGame;
+  $('#newBtn').onclick=()=>{ S.savedId=null; S.savedLen=null; newGame(); };
+  $('#saveNewBtn').onclick=saveAndNew;
   $('#flipBtn').onclick=()=>{ S.flipped=!S.flipped; renderBoard(); };
   $('#undoBtn').onclick=()=>{ S.preview=null; S.msg=null; S.wrong=0; if(!game.history().length) return;
     game.undo(); if(S.mode!=='both' && !isUserTurn() && game.history().length) game.undo();
